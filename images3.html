@@ -23,11 +23,12 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 24px;
+      gap: 20px;
       padding: 20px;
+      width: 100%;
+      max-width: 420px;
     }
 
-    /* 對應 123.png 上方的大方框 */
     .display-box {
       width: 260px;
       height: 320px;
@@ -52,9 +53,9 @@
       font-size: 16px;
       text-align: center;
       padding: 12px;
+      line-height: 1.5;
     }
 
-    /* 對應 123.png 下方的 1 2 3 按鈕列 */
     .button-row {
       display: flex;
       justify-content: center;
@@ -87,9 +88,10 @@
       background-color: #e8e8e8;
     }
 
-    .num-btn:disabled {
-      opacity: 0.5;
-      cursor: wait;
+    .audio-player {
+      width: 100%;
+      max-width: 300px;
+      height: 40px;
     }
 
     .status {
@@ -97,106 +99,102 @@
       color: #444;
       min-height: 20px;
       text-align: center;
+      line-height: 1.5;
+      word-break: break-word;
     }
   </style>
 </head>
 <body>
   <div class="app-container">
-    <!-- 上方顯示框 -->
     <div class="display-box">
       <span id="placeholder" class="placeholder-text">請點擊下方按鈕 1、2 或 3</span>
       <img id="characterImg" src="" alt="角色圖片" />
     </div>
 
-    <!-- 下方按鈕 1 2 3 -->
     <div class="button-row">
       <button class="num-btn" data-id="1">1</button>
       <button class="num-btn" data-id="2">2</button>
       <button class="num-btn" data-id="3">3</button>
     </div>
 
-    <!-- 狀態提示 -->
-    <div id="status" class="status"></div>
+    <audio id="audioPlayer" class="audio-player" controls preload="auto"></audio>
+
+    <div id="status" class="status">正在預先載入音效...</div>
   </div>
 
   <script>
     // 請將下方網址替換成您的 GAS 網頁應用程式網址（結尾為 /exec）
-    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw6TSXt1OKvVvfUB6dqTu3vAJb5Greoo0rE8cObcjNdSDFIHHBuapgiLL_zAo2SK9ZdIA/exec";
+    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxEtfTqJsXUtLGaxRA41LmCB39NBGxXFaPxDx9WwKI05eGp-lgH768E2yuQPXuJfrTzXw/exec";
+
+    // 本地圖片檔名對應（需與 GitHub 同目錄檔名完全一致，含大小寫）
+    const LOCAL_IMAGES = {
+      "1": { name: "哆啦A夢 (Doraemon)", image: "Doraemon.png" },
+      "2": { name: "Hello Kitty (凱蒂貓)", image: "hellokitty.png" },
+      "3": { name: "櫻桃小丸子 (Maruko)", image: "maruko.png" }
+    };
 
     const buttons = document.querySelectorAll(".num-btn");
     const imgEl = document.getElementById("characterImg");
     const placeholderEl = document.getElementById("placeholder");
+    const audioPlayer = document.getElementById("audioPlayer");
     const statusEl = document.getElementById("status");
 
-    // 前端快取：點擊過一次後直接重複播放，不需再等待 GAS
     const audioCache = {};
-    let currentAudio = null;
+
+    // 圖片載入失敗時顯示明確檔名提示
+    imgEl.onerror = () => {
+      imgEl.style.display = "none";
+      placeholderEl.style.display = "block";
+      placeholderEl.textContent = `找不到圖片：${imgEl.getAttribute("src")}（請確認已上傳至 GitHub 且大小寫一致）`;
+    };
+
+    async function fetchSoundData(id) {
+      if (audioCache[id]) return audioCache[id];
+      const res = await fetch(`${GAS_WEB_APP_URL}?id=${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error(`HTTP 錯誤 (${res.status})`);
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || "後端回傳錯誤");
+      audioCache[id] = data;
+      return data;
+    }
+
+    // 頁面開啟後背景預先抓取 1、2、3 音檔，點擊時即可即時播放
+    (async function preloadAll() {
+      try {
+        await Promise.all(["1", "2", "3"].map(id => fetchSoundData(id)));
+        statusEl.textContent = "準備就緒，請點擊按鈕 1、2 或 3";
+      } catch (err) {
+        statusEl.textContent = `預載失敗：${err.message}`;
+      }
+    })();
 
     buttons.forEach(btn => {
       btn.addEventListener("click", () => handleSelect(btn.dataset.id, btn));
     });
 
     async function handleSelect(id, clickedBtn) {
-      // 切換按鈕選取狀態
       buttons.forEach(b => b.classList.remove("active"));
       clickedBtn.classList.add("active");
 
-      // 停止前一段正在播放的音效
-      if (currentAudio) {
-        currentAudio.pause();
-        currentAudio.currentTime = 0;
-      }
-
-      // 若已快取，直接顯示圖片與播放音效
-      if (audioCache[id]) {
-        showAndPlay(audioCache[id]);
-        return;
-      }
-
-      setLoading(true, "載入圖片與音效中...");
+      // 立即切換圖片，不等待音訊 API
+      const info = LOCAL_IMAGES[id];
+      placeholderEl.style.display = "none";
+      imgEl.style.display = "block";
+      imgEl.alt = info.name;
+      imgEl.src = info.image;
 
       try {
-        const res = await fetch(`${GAS_WEB_APP_URL}?id=${encodeURIComponent(id)}`);
-        if (!res.ok) {
-          throw new Error(`HTTP 錯誤 (${res.status})`);
-        }
+        const data = await fetchSoundData(id);
+        audioPlayer.pause();
+        audioPlayer.currentTime = 0;
+        audioPlayer.src = data.audioDataUri;
+        audioPlayer.load();
 
-        const data = await res.json();
-        if (!data.success) {
-          throw new Error(data.error || "後端回傳錯誤");
-        }
-
-        audioCache[id] = data;
-        showAndPlay(data);
+        await audioPlayer.play();
+        statusEl.textContent = `目前顯示：${info.name}（${data.fileName || "音訊"}）`;
       } catch (err) {
-        statusEl.textContent = "載入失敗：" + err.message;
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    function showAndPlay(data) {
-      placeholderEl.style.display = "none";
-      imgEl.src = data.image;
-      imgEl.alt = data.name;
-      imgEl.style.display = "block";
-
-      currentAudio = new Audio(data.audioDataUri);
-      currentAudio.play()
-        .then(() => {
-          statusEl.textContent = `目前顯示：${data.name}`;
-        })
-        .catch(err => {
-          statusEl.textContent = `已顯示 ${data.name}，但音訊播放被瀏覽器阻擋或格式不支援`;
-          console.error(err);
-        });
-    }
-
-    function setLoading(isLoading, message = "") {
-      buttons.forEach(b => (b.disabled = isLoading));
-      if (isLoading && message) {
-        statusEl.textContent = message;
+        statusEl.textContent = `已顯示 ${info.name}，但播放失敗：${err.name} - ${err.message}`;
+        console.error("播放錯誤：", err);
       }
     }
   </script>

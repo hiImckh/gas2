@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>角色圖片與音效展示</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background-color: #ffffff;
+      font-family: "Microsoft JhengHei", Arial, sans-serif;
+    }
+
+    .app-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+      padding: 20px;
+    }
+
+    /* 對應 123.png 上方的大方框 */
+    .display-box {
+      width: 260px;
+      height: 320px;
+      border: 4px solid #000000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      background-color: #fafafa;
+      position: relative;
+    }
+
+    .display-box img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: none;
+    }
+
+    .placeholder-text {
+      color: #666;
+      font-size: 16px;
+      text-align: center;
+      padding: 12px;
+    }
+
+    /* 對應 123.png 下方的 1 2 3 按鈕列 */
+    .button-row {
+      display: flex;
+      justify-content: center;
+      gap: 48px;
+    }
+
+    .num-btn {
+      font-size: 48px;
+      font-weight: bold;
+      color: #000000;
+      background: transparent;
+      border: 2px solid transparent;
+      border-radius: 10px;
+      padding: 4px 16px;
+      cursor: pointer;
+      transition: transform 0.1s ease, background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    .num-btn:hover {
+      background-color: #f0f0f0;
+      border-color: #cccccc;
+    }
+
+    .num-btn:active {
+      transform: scale(0.95);
+    }
+
+    .num-btn.active {
+      border-color: #000000;
+      background-color: #e8e8e8;
+    }
+
+    .num-btn:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+
+    .status {
+      font-size: 14px;
+      color: #444;
+      min-height: 20px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <!-- 上方顯示框 -->
+    <div class="display-box">
+      <span id="placeholder" class="placeholder-text">請點擊下方按鈕 1、2 或 3</span>
+      <img id="characterImg" src="" alt="角色圖片" />
+    </div>
+
+    <!-- 下方按鈕 1 2 3 -->
+    <div class="button-row">
+      <button class="num-btn" data-id="1">1</button>
+      <button class="num-btn" data-id="2">2</button>
+      <button class="num-btn" data-id="3">3</button>
+    </div>
+
+    <!-- 狀態提示 -->
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    // 請將下方網址替換成您的 GAS 網頁應用程式網址（結尾為 /exec）
+    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw6TSXt1OKvVvfUB6dqTu3vAJb5Greoo0rE8cObcjNdSDFIHHBuapgiLL_zAo2SK9ZdIA/exec";
+
+    const buttons = document.querySelectorAll(".num-btn");
+    const imgEl = document.getElementById("characterImg");
+    const placeholderEl = document.getElementById("placeholder");
+    const statusEl = document.getElementById("status");
+
+    // 前端快取：點擊過一次後直接重複播放，不需再等待 GAS
+    const audioCache = {};
+    let currentAudio = null;
+
+    buttons.forEach(btn => {
+      btn.addEventListener("click", () => handleSelect(btn.dataset.id, btn));
+    });
+
+    async function handleSelect(id, clickedBtn) {
+      // 切換按鈕選取狀態
+      buttons.forEach(b => b.classList.remove("active"));
+      clickedBtn.classList.add("active");
+
+      // 停止前一段正在播放的音效
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+      }
+
+      // 若已快取，直接顯示圖片與播放音效
+      if (audioCache[id]) {
+        showAndPlay(audioCache[id]);
+        return;
+      }
+
+      setLoading(true, "載入圖片與音效中...");
+
+      try {
+        const res = await fetch(`${GAS_WEB_APP_URL}?id=${encodeURIComponent(id)}`);
+        if (!res.ok) {
+          throw new Error(`HTTP 錯誤 (${res.status})`);
+        }
+
+        const data = await res.json();
+        if (!data.success) {
+          throw new Error(data.error || "後端回傳錯誤");
+        }
+
+        audioCache[id] = data;
+        showAndPlay(data);
+      } catch (err) {
+        statusEl.textContent = "載入失敗：" + err.message;
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function showAndPlay(data) {
+      placeholderEl.style.display = "none";
+      imgEl.src = data.image;
+      imgEl.alt = data.name;
+      imgEl.style.display = "block";
+
+      currentAudio = new Audio(data.audioDataUri);
+      currentAudio.play()
+        .then(() => {
+          statusEl.textContent = `目前顯示：${data.name}`;
+        })
+        .catch(err => {
+          statusEl.textContent = `已顯示 ${data.name}，但音訊播放被瀏覽器阻擋或格式不支援`;
+          console.error(err);
+        });
+    }
+
+    function setLoading(isLoading, message = "") {
+      buttons.forEach(b => (b.disabled = isLoading));
+      if (isLoading && message) {
+        statusEl.textContent = message;
+      }
+    }
+  </script>
+</body>
+</html>
